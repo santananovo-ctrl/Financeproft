@@ -1,0 +1,11 @@
+# Repositório público: nada pessoal entra aqui
+dados/
+.env*
+profitfirst_*.json
+*.xlsx
+*.ofx
+*.csv
+*.pdf
+node_modules/
+*.log
+.firebase/

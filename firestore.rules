@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Cada pessoa só lê e grava o que é dela. Todo o resto fica fechado.
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+      match /{colecao}/{id} {
+        allow read, write: if request.auth != null && request.auth.uid == uid
+          && colecao in ['transactions', 'goals', 'projects', 'investments', 'debts'];
+      }
+    }
+  }
+}
