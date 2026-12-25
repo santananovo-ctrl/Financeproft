@@ -31,6 +31,7 @@ main:focus{outline:none}
 .mes{display:flex;align-items:center;background:var(--sup);border:1px solid var(--linha);border-radius:10px}
 .mes span{min-width:78px;text-align:center;font-weight:500;font-size:.9rem}
 .mes button,.icone{width:44px;height:44px;display:inline-grid;place-items:center;background:none;border:0;border-radius:10px;font-size:1.2rem;flex:none}
+.mes .rot{width:auto;min-width:78px;padding:0 6px;font-weight:500;font-size:.9rem}
 #pagina{display:grid;gap:14px}
 #lateral{display:none}
 #rodape{position:fixed;inset:auto 0 0;display:flex;background:var(--sup);border-top:1px solid var(--linha);padding-bottom:env(safe-area-inset-bottom);z-index:5}
@@ -91,9 +92,9 @@ input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--marca);flex:n
 
 /* Barras horizontais e medidores */
 .barras{display:grid;gap:12px;padding:0;list-style:none}
-.barras .rot{display:flex;justify-content:space-between;gap:10px;font-size:.925rem;margin-bottom:4px}
-.barras .rot span:first-child{min-width:0;overflow-wrap:anywhere}
-.barras .rot span:last-child{white-space:nowrap}
+.barras .rot{display:flex;flex-wrap:wrap;gap:0 10px;font-size:.925rem;margin-bottom:4px}
+.barras .rot>span:first-child{min-width:0;overflow-wrap:anywhere}
+.barras .rot>span:last-child{white-space:nowrap;margin-left:auto}
 .trilho{height:10px;background:var(--sup2);border-radius:4px;overflow:hidden}
 .trilho>span{display:block;height:100%;width:var(--w);background:var(--c,var(--s1));border-radius:0 4px 4px 0}
 .tela{position:relative;height:240px}
@@ -112,8 +113,10 @@ input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--marca);flex:n
 .filtros{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .filtros input{grid-column:1/-1}
 .rev{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:11px 0}
-.rev select{grid-column:2/-1;min-height:40px;font-size:.9rem;padding:6px 10px}
-.rev span{overflow-wrap:anywhere;min-width:0}
+.rev select{grid-column:2/-1;min-height:40px;padding:6px 10px}
+.rev label{display:block;font-size:1rem;color:inherit;overflow-wrap:anywhere;min-width:0;cursor:pointer}
+.fixa{position:sticky;bottom:calc(59px + env(safe-area-inset-bottom));margin-top:14px;padding:10px 0;background:var(--sup);border-top:1px solid var(--linha)}
+.fixa>:last-child{flex:1}
 .rev.fora{opacity:.6}
 .avisos{display:grid;gap:8px;padding:0;list-style:none}
 .avisos li{display:flex;gap:10px;align-items:flex-start}
@@ -122,12 +125,23 @@ input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--marca);flex:n
 .solta:hover,.solta.sobre{border-color:var(--marca);background:var(--marca-leve)}
 .solta i{font-size:1.8rem;color:var(--marca)}
 .solta:focus-within{outline:2px solid var(--marca);outline-offset:2px}
-.solta input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+.solta input,label.b input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+label.b:focus-within{outline:2px solid var(--marca);outline-offset:2px}
 .rolavel{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:.9rem;white-space:nowrap}
 th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--linha)}
 th:first-child,td:first-child{text-align:left}
 th{font-weight:500;color:var(--tinta2)}
+
+/* Lançamento rápido e robô */
+.rapido>div:first-of-type{display:flex;gap:8px;margin-top:6px}
+.rapido input{flex:1;min-width:0}
+.rapido .icone{border:1px solid var(--linha);background:var(--sup)}
+.rapido .icone.enviar,.icone[aria-pressed=true]{background:var(--marca);border-color:var(--marca);color:var(--sobre-marca)}
+#previa,.texto{white-space:pre-line;overflow-wrap:anywhere;color:var(--tinta);font-size:1rem}
+#previa:not(:empty),.texto{margin-top:10px}
+.passos{display:grid;gap:8px;margin-top:12px;padding-left:22px}
+dialog .avisos i{color:var(--marca)}
 
 /* Entrada, diálogo e avisos */
 #entrada{min-height:100dvh;display:grid;place-items:center;padding:16px}
@@ -136,6 +150,8 @@ dialog{border:1px solid var(--linha);border-radius:18px;background:var(--sup);co
 dialog::backdrop{background:rgb(10 8 24/.5)}
 dialog h2{font-size:1.2rem;margin-bottom:14px}
 dialog .linha{margin-top:18px}
+dialog [role=alert]{margin-top:12px}
+dialog[aria-busy]{opacity:.6;pointer-events:none}
 #aviso{position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom));translate:-50% 0;background:var(--tinta);color:var(--fundo);padding:11px 18px;border-radius:12px;max-width:calc(100vw - 32px);width:max-content;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50}
 #aviso.visivel{opacity:1}
 #carregando{position:fixed;inset:0;display:grid;place-items:center;z-index:40;background:rgb(10 8 24/.18)}
@@ -156,6 +172,6 @@ dialog .linha{margin-top:18px}
   #rodape{display:none}
   #corpo{padding:0 28px 40px;max-width:1180px;width:100%;min-width:0}
   .grade.duas{grid-template-columns:1fr 1fr;align-items:start}
-  #aviso{bottom:28px}
+  #aviso{bottom:28px}.fixa{bottom:0}.fixa>:last-child{flex:none}
 }
 @media (max-width:959px){.so-largo{display:none!important}}

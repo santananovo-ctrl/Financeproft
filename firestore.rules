@@ -2,12 +2,47 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
     // Cada pessoa só lê e grava o que é dela. Todo o resto fica fechado.
+    function dono(uid) { return request.auth != null && request.auth.uid == uid; }
+    function colecao(nome) { return nome in ['transactions', 'goals', 'projects', 'investments', 'debts', 'recorrentes']; }
+
+    // Robô do WhatsApp: uma conta à parte, que só vale enquanto o dono mantiver robos/{uid do robô}
+    // e enquanto a configuração do dono apontar para ele: um robô por conta, e o que a tela mostra é quem tem acesso.
+    // Ele lê os dados do dono, cria lançamentos marcados com via 'whatsapp' e só apaga esses. Não altera mais nada.
+    function robo(uid) {
+      return request.auth != null && exists(/databases/$(db)/documents/robos/$(request.auth.uid))
+        && get(/databases/$(db)/documents/robos/$(request.auth.uid)).data.dono == uid
+        && get(/databases/$(db)/documents/users/$(uid)).data.robo == request.auth.uid;
+    }
+    function doRobo(d) {
+      return d.keys().hasOnly(['tipo', 'valor', 'desc', 'cat', 'conta', 'data', 'obs', 'via', '_ts']) && d.via == 'whatsapp'
+        && d.tipo in ['Receita', 'Despesa', 'Investimento', 'Transferência'] && d.valor is number && d.valor > 0 && d.valor < 1000000
+        && d.desc is string && d.desc.size() > 0 && d.desc.size() <= 120 && d.cat is string && d.cat.size() <= 60
+        && d.conta is string && d.conta.size() <= 60 && d.data is string && d.data.matches('^(19|20)[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && d.get('obs', '') is string && d.get('obs', '').size() <= 200 && d.get('_ts', 0) is number;
+    }
+
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
-      match /{colecao}/{id} {
-        allow read, write: if request.auth != null && request.auth.uid == uid
-          && colecao in ['transactions', 'goals', 'projects', 'investments', 'debts'];
+      allow get: if dono(uid) || robo(uid);
+      allow list, write: if dono(uid);
+      match /{col}/{id} {
+        allow read: if colecao(col) && (dono(uid) || robo(uid));
+        // O robô só cria com o id que sai da mensagem do WhatsApp (wa_ + 24 letras e números): não ocupa id de importação nem de lançamento manual.
+        allow create: if colecao(col) && (dono(uid) || (col == 'transactions' && robo(uid) && id.matches('^wa_[0-9a-f]{24}$') && doRobo(request.resource.data)));
+        allow update: if colecao(col) && dono(uid);
+        allow delete: if colecao(col) && (dono(uid) || (col == 'transactions' && robo(uid) && resource.data.via == 'whatsapp'));
       }
+    }
+    // A autorização do robô. Só o dono cria, regrava e apaga a dele; ninguém toma uma que já é de outra pessoa.
+    // `codigo` é o que o dono digitou no app: o programa do robô só aceita a autorização que traz o código que ele mesmo mostrou na janela.
+    function minha(d) {
+      return d.keys().hasOnly(['dono', 'criado', 'codigo']) && d.dono == request.auth.uid && d.get('criado', 0) is number
+        && d.get('codigo', '') is string && d.get('codigo', '').size() <= 8;
+    }
+    match /robos/{rid} {
+      allow get: if request.auth != null && (request.auth.uid == rid || resource.data.dono == request.auth.uid);
+      allow create: if request.auth != null && minha(request.resource.data);
+      allow update: if request.auth != null && resource.data.dono == request.auth.uid && minha(request.resource.data);
+      allow delete: if request.auth != null && (resource == null || resource.data.dono == request.auth.uid);
     }
   }
 }

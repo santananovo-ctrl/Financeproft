@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/core.test.mjs tests/importar.test.mjs",
+    "test": "node --test tests/core.test.mjs tests/importar.test.mjs tests/frase.test.mjs tests/agente.test.mjs",
     "test:regras": "firebase emulators:exec --only firestore --project demo-profitfirst \"node --test tests/regras.test.mjs\""
   }
 }

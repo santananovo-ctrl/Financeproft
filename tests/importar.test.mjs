@@ -42,6 +42,10 @@ test('fatura BTG: parcela antiga, compra em dólar, desconto e virada de ano', (
   const r = im.lerPdfBTG(pag);
   assert.deepEqual(r.avisos, []);
   assert.deepEqual(r.linhas.map(x => [x.data, x.valor]), [['2026-12-10', -20], ['2027-01-07', -50], ['2027-01-02', -80], ['2027-01-05', 5]]);
+  // "Março" tem cedilha: o mês do título não pode impedir a leitura.
+  const marco = im.lerPdfBTG([[{ x: 1, y: 900, s: 'fatura do seu cartão BTG Pactual' }, { x: 1, y: 890, s: 'fatura de Março de 2027' }, { x: 1, y: 880, s: 'Período de compras: 07/02 até 07/03' }, { x: 1, y: 870, s: 'Vencimento: 11/03' },
+    { x: 400, y: 800, s: 'Total do cartão: R$ 70,00' }, ...l(700, '10 Fev', 'Uber', 'R$ 20,00'), ...l(680, '02 Mar', 'Loja', 'R$ 50,00')]]);
+  assert.deepEqual([marco.avisos, marco.linhas.map(x => [x.data, x.valor])], [[], [['2027-02-10', -20], ['2027-03-02', -50]]]);
 });
 test('backup: descarta lixo e recusa arquivo estranho', () => {
   const r = im.lerBackup(JSON.stringify({ transactions: [{ tipo: 'Receita', valor: 1, data: '2026-01-01', id: 'a/b' }, { tipo: 'X', valor: 1, data: '2026-01-01' }, null], tetos: { Lazer: 10, Ruim: 'x' } }));
@@ -62,4 +66,24 @@ test('backup e extrato hostis não passam', () => {
   assert.deepEqual(porCategoria(r.transactions), [['constructor', 1]]);
   const e = im.lerCSVBanco('Data,Valor,Identificador,Descrição\n99/99/2026,-1.00,a,Compra\n');
   assert.equal(e.linhas.length, 0); assert.equal(e.avisos.length, 1);
+});
+
+test('backup leva os recorrentes e o vínculo do lançamento', () => {
+  const rec = { id: 'r1', tipo: 'Receita', valor: 50, desc: 'Salário', cat: 'Salário', conta: 'Nubank', inicio: '2026-01-05', fim: '' };
+  const r = im.lerBackup(JSON.stringify({ recorrentes: [rec, { ...rec, inicio: 'x' }, { ...rec, valor: -1 }, { ...rec, valor: 1e308 }], transactions: [{ tipo: 'Receita', valor: 1, data: '2026-01-05', id: ['a'], recorrente: ['r1@2026-01'] }, { tipo: 'Receita', valor: 50, data: '2026-01-05', recorrente: 'r1@2026-01' }] }));
+  assert.deepEqual(r.recorrentes, [rec]); assert.equal(r.transactions[1].recorrente, 'r1@2026-01');
+  assert.ok(!('recorrente' in r.transactions[0]) && !('id' in r.transactions[0]));
+});
+
+test('OFX de cartão: pagamento da fatura não é renda, estorno abate o gasto e a parcela guarda o nome da loja', async () => {
+  const l = (v, m, i) => `<STMTTRN><DTPOSTED>2026110${i}000000[-3:BRT]</DTPOSTED><TRNAMT>${v}</TRNAMT><FITID>c-${i}</FITID><MEMO>${m}</MEMO></STMTTRN>`;
+  const lido = im.lerOFX(`<OFX><FI><ORG>NU PAGAMENTOS S.A.</FI><CREDITCARDMSGSRSV1>${l('-12.30', 'Uber', 1)}${l('3000.00', 'Pagamento recebido', 2)}${l('20.00', 'Loja Xyz', 3)}${l('-50.00', 'Loja Xyz - Parcela 3/10', 4)}</OFX>`);
+  const r = await im.prepararExtrato(lido, { regras: { 'loja xyz': 'Compras' } });
+  assert.equal(lido.conta, 'Cartão Nubank');
+  assert.deepEqual(r.map(t => [t.tipo, t.cat, t.valor, t.desc]), [['Despesa', 'Transporte', 12.3, 'Uber'], ['Transferência', 'Outros', 3000, 'Pagamento recebido'], ['Despesa', 'Compras', -20, 'Loja Xyz'], ['Despesa', 'Compras', 50, 'Loja Xyz - Parcela 3/10']]);
+});
+test('backup guarda a marca do WhatsApp, e só ela', () => {
+  const t = { tipo: 'Despesa', valor: 5, data: '2026-01-05', desc: 'x' };
+  const r = im.lerBackup(JSON.stringify({ transactions: [{ ...t, via: 'whatsapp' }, { ...t, via: 'outra coisa' }] }));
+  assert.deepEqual(r.transactions.map(x => x.via), ['whatsapp', undefined]);
 });

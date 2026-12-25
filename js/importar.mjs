@@ -45,7 +45,9 @@ export function lerOFX(texto) {
     const d = tag(b, 'DTPOSTED'), data = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, valor = parseValor(tag(b, 'TRNAMT'));
     const memo = tag(b, 'MEMO') || tag(b, 'NAME');
     if (!dataValida(data) || valor === null || !memo) { avisos.push('Uma linha do OFX não pôde ser lida.'); continue; }
-    if (valor) linhas.push({ data, valor, chave: tag(b, 'FITID'), ...(nubank ? descNubank(memo) : { desc: limpaNome(memo) || memo }) });
+    // No cartão, valor positivo nunca é renda: é pagamento da fatura ou estorno. E o nome da loja fica inteiro ("Loja - Parcela 3/10").
+    const nome1 = cartao ? { desc: limpaNome(memo) || memo, estorno: valor > 0, tipoBanco: valor > 0 && /pagamento/i.test(memo) ? 'Pagamento de fatura' : '' } : nubank ? descNubank(memo) : { desc: limpaNome(memo) || memo };
+    if (valor) linhas.push({ data, valor, chave: tag(b, 'FITID'), ...nome1 });
   }
   return { banco: norm(nome), conta: cartao ? `Cartão ${nome}` : nome, linhas, avisos };
 }
@@ -122,7 +124,7 @@ function extratoBTG(paginas) {
 
 function faturaBTG(paginas) {
   const tudo = paginas.flat().map(i => i.s).join(' ');
-  const ano = Number(/fatura de \w+ de (\d{4})/i.exec(tudo)?.[1]);
+  const ano = Number(/fatura de \S+ de (\d{4})/i.exec(tudo)?.[1]);
   const per = /compras: (\d{2})\/(\d{2}) at[ée] (\d{2})\/(\d{2})/.exec(tudo);
   if (!ano || !per) throw new Error('Não achei o período desta fatura.');
   const fechaMes = Number(per[4]), venc = Number(/Vencimento: \d{2}\/(\d{2})/.exec(tudo)?.[1] || fechaMes);
@@ -185,14 +187,16 @@ export function lerAgente(texto) {
 export function lerBackup(texto) {
   const j = JSON.parse(texto);
   if (!j || typeof j !== 'object') throw new Error('Este JSON não é um backup do Profit First.');
-  const str = (v, n = 200) => String(v ?? '').slice(0, n), num = v => (Number.isFinite(Number(v)) ? cents(v) : 0);
-  const id = x => (/^[\w-]{1,100}$/.test(x.id ?? '') && !/^__/.test(x.id) ? { id: x.id } : {});
+  const str = (v, n = 200) => String(v ?? '').slice(0, n), num = v => (Number.isFinite(cents(v)) ? cents(v) : 0);
+  const id = x => (typeof x.id === 'string' && /^[\w-]{1,100}$/.test(x.id) && !/^__/.test(x.id) ? { id: x.id } : {});
   const dia = v => (dataValida(v) ? v : '');
   const lista = k => (Array.isArray(j[k]) ? j[k].filter(x => x && typeof x === 'object') : []);
   const r = {
     transactions: lista('transactions').filter(t => TIPOS.includes(t.tipo) && dataValida(t.data) && num(t.valor)).map(t => ({
       ...id(t), tipo: t.tipo, desc: str(t.desc), cat: str(t.cat || 'Outros', 60), conta: str(t.conta || 'Outra', 60), data: t.data, valor: num(t.valor), obs: str(t.obs),
-      ...(t.debtId ? { debtId: str(t.debtId, 100) } : {}), ...(t.amort !== undefined ? { amort: num(t.amort) } : {}), ...(t.parcelasPagas ? { parcelasPagas: Math.max(0, Math.trunc(num(t.parcelasPagas))) } : {}) })),
+      ...(typeof t.recorrente === 'string' && /^[\w-]{1,100}@\d{4}-\d{2}$/.test(t.recorrente) ? { recorrente: t.recorrente } : {}), ...(t.via === 'whatsapp' ? { via: 'whatsapp' } : {}), ...(t.debtId ? { debtId: str(t.debtId, 100) } : {}), ...(t.amort !== undefined ? { amort: num(t.amort) } : {}), ...(t.parcelasPagas ? { parcelasPagas: Math.max(0, Math.trunc(num(t.parcelasPagas))) } : {}) })),
+    recorrentes: lista('recorrentes').filter(x => ['Receita', 'Despesa'].includes(x.tipo) && dataValida(x.inicio) && num(x.valor) > 0).map(x => ({
+      ...id(x), tipo: x.tipo, valor: num(x.valor), desc: str(x.desc), cat: str(x.cat || 'Outros', 60), conta: str(x.conta || 'Outra', 60), inicio: x.inicio, fim: dia(x.fim) })),
     goals: lista('goals').map(g => ({ ...id(g), name: str(g.name), target: num(g.target), current: num(g.current), date: dia(g.date), cat: str(g.cat, 60) })),
     projects: lista('projects').map(p => ({ ...id(p), name: str(p.name), desc: str(p.desc), orcamento: num(p.orcamento), status: str(p.status, 40), inicio: dia(p.inicio), fim: dia(p.fim), investido: num(p.investido), receitas: num(p.receitas), progresso: Math.min(100, Math.max(0, num(p.progresso))) })),
     investments: lista('investments').map(i => ({ ...id(i), nome: str(i.nome), classe: str(i.classe, 60), investido: num(i.investido), atual: num(i.atual), div: num(i.div), data: dia(i.data) })),

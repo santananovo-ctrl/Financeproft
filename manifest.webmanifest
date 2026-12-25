@@ -1,0 +1,40 @@
+{
+ "name": "Profit First",
+ "short_name": "Profit First",
+ "description": "Controle financeiro pessoal no método Profit First.",
+ "lang": "pt-BR",
+ "id": "./",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#f3f3f7",
+ "theme_color": "#5a3fd6",
+ "icons": [
+  {
+   "src": "icons/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icons/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "icons/mascara-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "shortcuts": [
+  {
+   "name": "Agente",
+   "url": "./#agente"
+  },
+  {
+   "name": "Lançamentos",
+   "url": "./#lancamentos"
+  }
+ ]
+}

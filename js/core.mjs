@@ -7,6 +7,7 @@ export const CONTAS_PF = {
   lucro: 'Lucro', proprietario: 'Proprietário', impostos: 'Impostos', investimentos: 'Investimentos',
   reserva: 'Reserva', operacional: 'Operacional', educacao: 'Educação', lazer: 'Lazer',
 };
+export const CONTAS = ['Nubank', 'Cartão Nubank', 'BTG', 'Cartão BTG', 'Inter', 'Nu Empresas', 'Dinheiro', 'Conta Principal', 'Conta Poupança', 'Investimentos', 'Reserva', 'Outra'];
 export const PCTS_PADRAO = { lucro: 5, proprietario: 30, impostos: 15, investimentos: 15, reserva: 10, operacional: 20, educacao: 3, lazer: 2 };
 
 export const cents = v => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
@@ -19,6 +20,19 @@ export function parseValor(s) {
   if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
   else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
   return /^-?\d+(\.\d+)?$/.test(t) ? cents(t) : null;
+}
+
+/** O que mudou de um mapa para o outro: chaves novas ou alteradas, e as que saíram. */
+export function difMapa(antes = {}, depois = {}) {
+  return { mudou: Object.fromEntries(Object.entries(depois).filter(([k, v]) => antes[k] !== v)), saiu: Object.keys(antes).filter(k => !Object.hasOwn(depois, k)) };
+}
+/**
+ * O banco e a memória deixaram de ter os mesmos lançamentos? Compara a quantidade total e, dos criados depois de `marco` (a criação mais nova que
+ * veio na última carga), a quantidade e a soma das horas de criação. Só a quantidade não basta: apagar um e lançar outro por fora não muda a quantidade.
+ */
+export function mudouFora(txs, marco, { total, novos, soma }) {
+  const meus = txs.filter(t => t._ts > marco);
+  return total !== txs.length || novos !== meus.length || soma !== meus.reduce((a, t) => a + t._ts, 0);
 }
 
 // ── Datas (sempre AAAA-MM-DD no fuso local) ──
@@ -48,6 +62,12 @@ export function porCategoria(txs) {
   const r = Object.create(null);
   for (const t of txs) if (t.tipo === 'Despesa') r[t.cat || 'Outros'] = cents((r[t.cat || 'Outros'] || 0) + t.valor);
   return Object.entries(r).sort((a, b) => b[1] - a[1]);
+}
+
+/** Tetos com gasto no mês: [categoria, gasto, teto], do mais apertado ao mais folgado. */
+export function usoTetos(txs, tetos, mes) {
+  const g = Object.fromEntries(porCategoria(doMes(txs, mes)));
+  return Object.entries(tetos).filter(([, t]) => t > 0).map(([cat, t]) => [cat, g[cat] || 0, t]).sort((a, b) => b[1] / b[2] - a[1] / a[2]);
 }
 
 // ── Profit First ──
@@ -90,11 +110,36 @@ export function projetarDivida(d, n) {
   return r;
 }
 
-/** Média mensal dos meses fechados que têm dados (até 3). */
-export function mediasMensais(txs, mesAtual, ignorarDividas) {
+// ── Recorrentes ──
+/** Data em que o item cai no mês (dia 31 vira o último dia), ou null se está fora do período. */
+export function dataNoMes(r, mes, desdeSempre) {
+  if (!dataValida(r.inicio)) return null;
+  const fimMes = addDias(addMeses(mes, 1) + '-01', -1), dia = `${mes}-${r.inicio.slice(8)}`, data = dia < fimMes ? dia : fimMes;
+  return (desdeSempre || data >= r.inicio) && (!r.fim || data <= r.fim) ? data : null;
+}
+/** Itens do mês, cada um com o lançamento que já o cumpre: confirmado na tela, ou de mesmo nome no mês, ou de mesmo valor até 3 dias da data (mesmo que caia no mês vizinho). */
+export function recorrentesDoMes(recs, txs, mes, desdeSempre) {
+  const l = recs.map(r => ({ r, data: dataNoMes(r, mes, desdeSempre) })).filter(x => x.data).sort((a, b) => a.data.localeCompare(b.data));
+  const ini = addDias(mes + '-01', -3), fim = addDias(addMeses(mes, 1) + '-01', 2);
+  const livres = new Set(txs.filter(t => !t.recorrente && t.data >= ini && t.data <= fim));
+  for (const x of l) x.feito = txs.find(t => t.recorrente === `${x.r.id}@${mes}`);
+  // O salário do dia 30 que cai no dia 1º é do mês anterior (regra do valor); pelo nome não pode valer também para este.
+  const doVizinho = (r, t) => cents(t.valor) === cents(r.valor) && [-1, 1].some(d => { const v = dataNoMes(r, addMeses(mes, d), desdeSempre); return v && t.data >= addDias(v, -3) && t.data <= addDias(v, 3); });
+  for (const serve of [
+    (r, t) => t.data.startsWith(mes) && chaveRegra(r.desc) && chaveRegra(t.desc) === chaveRegra(r.desc) && !doVizinho(r, t),
+    (r, t, data) => cents(t.valor) === cents(r.valor) && t.data >= addDias(data, -3) && t.data <= addDias(data, 3),
+  ]) for (const x of l) if (!x.feito) {
+    x.feito = [...livres].find(t => t.tipo === x.r.tipo && serve(x.r, t, x.data));
+    livres.delete(x.feito);
+  }
+  return l;
+}
+
+/** Média mensal dos meses fechados que têm dados (até 3), sem os lançamentos do conjunto `fora`. */
+export function mediasMensais(txs, mesAtual, ignorarDividas, fora = new Set()) {
   const meses = [1, 2, 3].map(i => doMes(txs, addMeses(mesAtual, -i))).filter(m => m.length);
   const n = meses.length;
-  const todas = meses.flat().filter(t => !(ignorarDividas && t.tipo === 'Despesa' && (t.debtId || t.cat === 'Dívidas e parcelas')));
+  const todas = meses.flat().filter(t => !fora.has(t) && !(ignorarDividas && t.tipo === 'Despesa' && (t.debtId || t.cat === 'Dívidas e parcelas')));
   return {
     meses: n,
     receita: n ? cents(receitas(todas) / n) : 0,
@@ -119,12 +164,12 @@ const REGRAS = [
   ['Educação', /\b(faculdade|escola|curso|udemy|alura|hotmart|kiwify|livraria)\b/],
   ['Alimentação', /\b(ifood|rappi|supermercados?|minimercado|mercado(?! pago)|atacad\w*|hortifruti|padaria|panificadora|pizz\w*|burg\w*|hamburg\w*|lanch\w*|restaurante|bar|alimentac\w*|alimentos|acai|bebidas|distribuidora|cafe\w*|sushi|churrasc\w*|pastel\w*|sorvet\w*)\b/],
 ];
-const CAT_BANCO = { transporte: 'Transporte', supermercado: 'Alimentação', alimentacao: 'Alimentação', 'lazer e entretenimento': 'Lazer', contas: 'Contas da casa', 'cuidados pessoais': 'Saúde', saude: 'Saúde', educacao: 'Educação', compras: 'Compras' };
+const CAT_BANCO = { __proto__: null, transporte: 'Transporte', supermercado: 'Alimentação', alimentacao: 'Alimentação', 'lazer e entretenimento': 'Lazer', contas: 'Contas da casa', 'cuidados pessoais': 'Saúde', saude: 'Saúde', educacao: 'Educação', compras: 'Compras' };
 
 const ehMeu = (nome, meus) => { const n = ` ${norm(nome)} `; return meus.some(m => norm(m).length > 4 && n.includes(` ${norm(m)} `)); };
 
-/** Chave de uma regra aprendida: o nome sem o número da parcela. */
-export const chaveRegra = desc => norm(String(desc).replace(/\(\d+\/\d+\)/g, ''));
+/** Chave de uma regra aprendida: o nome sem o número da parcela, "(3/10)" ou "- Parcela 3/10". */
+export const chaveRegra = desc => norm(String(desc).replace(/\(\d+\/\d+\)|-?\s*parcela\s+\d+\/\d+/gi, ''));
 
 /** Transforma uma linha de extrato (valor com sinal) em lançamento. */
 export function classificar(linha, { regras = {}, meusNomes = [] } = {}) {
@@ -141,7 +186,8 @@ export function classificar(linha, { regras = {}, meusNomes = [] } = {}) {
   return { ...base, tipo: 'Despesa', cat: catDespesa(), valor: Math.abs(linha.valor) };
 }
 
-/** Marca cada item: 'novo', 'existe' (mesmo id) ou 'suspeito' (parecido com lançamento de outra origem). */
+/** Marca cada item: 'novo', 'existe' (mesmo id) ou 'suspeito' (parecido com lançamento de outra origem).
+ * Parecido é mesmo valor a até 2 dias; parcela de dívida e recorrente lançados à mão valem para o mês todo, porque o débito cai em outro dia. */
 export function marcarDuplicados(novos, existentes) {
   const ids = new Set(existentes.map(t => t.id));
   const origem = t => /^(imp|agt)_/.exec(t.id)?.[1] || 'manual';
@@ -150,7 +196,7 @@ export function marcarDuplicados(novos, existentes) {
     if (ids.has(t.id)) return { ...t, estado: 'existe' };
     ids.add(t.id);
     const par = existentes.find(m => origem(m) !== origem(t) && !usados.has(m.id) && cents(m.valor) === cents(t.valor) && (m.tipo === t.tipo || t.tipo === 'Transferência') &&
-      dataValida(m.data) && m.data >= addDias(t.data, -2) && m.data <= addDias(t.data, 2));
+      dataValida(m.data) && ((m.data >= addDias(t.data, -2) && m.data <= addDias(t.data, 2)) || ((m.debtId || m.recorrente) && m.data.slice(0, 7) === t.data.slice(0, 7))));
     if (par) usados.add(par.id);
     return { ...t, estado: par ? 'suspeito' : 'novo', parecido: par?.desc };
   });

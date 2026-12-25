@@ -8,4 +8,11 @@ profitfirst_*.json
 *.pdf
 node_modules/
 *.log
+# estado do agente e sobras de teste, se alguém rodar com as pastas dentro do repositório
+whats.json*
+seed*.json
+e2e-*/
+*.db
+*.ogg
 .firebase/
+.claude/

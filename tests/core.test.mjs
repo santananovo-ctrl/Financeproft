@@ -60,3 +60,57 @@ test('resumo semanal soma a semana, avisa teto e divide a entrada', () => {
   assert.equal(r.separar.find(([k]) => k === 'lucro')[1], 50);
   assert.match(c.textoResumo(r), /Lazer: R\$\s120,00 de R\$\s100,00 \(estourou\)/);
 });
+test('recorrentes: dia 31, período, e o que já foi lançado', () => {
+  const r = { id: 'r1', tipo: 'Despesa', valor: 100, desc: 'Aluguel', inicio: '2026-01-31', fim: '2026-04-30' };
+  assert.deepEqual(['2025-12', '2026-01', '2026-02', '2026-04', '2026-05'].map(m => c.dataNoMes(r, m)), [null, '2026-01-31', '2026-02-28', '2026-04-30', null]);
+  assert.equal(c.dataNoMes(r, '2025-12', true), '2025-12-31');
+  const feito = (...txs) => c.recorrentesDoMes([r], txs.map(t => ({ tipo: 'Despesa', valor: 1, desc: 'x', data: '2026-02-10', ...t })), '2026-02')[0].feito?.id;
+  assert.equal(feito({ id: 'nome', desc: 'ALUGUEL' }), 'nome');
+  assert.equal(feito({ id: 'valor', valor: 100, data: '2026-02-26' }), 'valor');
+  assert.equal(feito({ id: 'longe', valor: 100 }), undefined);
+  assert.equal(feito({ id: 'tipo', desc: 'Aluguel', tipo: 'Receita' }), undefined);
+  assert.equal(feito({ id: 'outroMes', data: '2026-03-02', recorrente: 'r1@2026-02' }), 'outroMes');
+  assert.equal(feito({ id: 'deOutro', desc: 'Aluguel', recorrente: 'r1@2026-01' }), undefined);
+  assert.equal(c.dataNoMes({ inicio: '20266-01-05' }, '2026-02', true), null);
+  assert.equal(c.recorrentesDoMes([{ ...r, desc: '***' }], [{ tipo: 'Despesa', valor: 1, desc: '!', data: '2026-02-10' }], '2026-02')[0].feito, undefined);
+  const dois = c.recorrentesDoMes([r, { ...r, id: 'r2', desc: 'Outro' }], [{ id: 't', tipo: 'Despesa', valor: 100, desc: 'z', data: '2026-02-28' }], '2026-02');
+  assert.equal(dois.filter(x => x.feito).length, 1);
+});
+test('média da previsão deixa de fora o que é recorrente sem perder o mês', () => {
+  const a = { tipo: 'Despesa', cat: 'Moradia', valor: 100, data: '2026-11-05' }, b = { tipo: 'Despesa', cat: 'Lazer', valor: 30, data: '2026-10-05' };
+  assert.deepEqual([c.mediasMensais([a, b], '2026-12').despesa, c.mediasMensais([a, b], '2026-12', true, new Set([a])).despesa], [65, 15]);
+});
+test('recorrente pago até 3 dias fora do mês conta para o mês certo; o nome só vale dentro do mês', () => {
+  const sal = { id: 's', tipo: 'Receita', valor: 3000, desc: 'Salário', inicio: '2026-01-30' };
+  const feito = (mes, ...txs) => c.recorrentesDoMes([sal], txs.map(t => ({ tipo: 'Receita', valor: 3000, desc: 'Pix recebido', ...t })), mes)[0].feito?.id;
+  assert.equal(feito('2026-11', { id: 'virada', data: '2026-12-01' }), 'virada');
+  assert.equal(feito('2026-12', { id: 'virada', data: '2026-12-01' }), undefined);
+  assert.equal(feito('2026-11', { id: 'longe', data: '2026-12-04' }), undefined);
+  assert.equal(feito('2026-11', { id: 'nome', desc: 'Salário', valor: 1, data: '2026-12-02' }), undefined);
+  // O mesmo lançamento não cumpre dois meses: com o nome certo ele continua sendo de novembro, e dezembro fica pendente.
+  assert.equal(feito('2026-11', { id: 'virada', desc: 'Salário', data: '2026-12-01' }), 'virada');
+  assert.equal(feito('2026-12', { id: 'virada', desc: 'Salário', data: '2026-12-01' }), undefined);
+  assert.equal(feito('2026-12', { id: 'virada', desc: 'Salário', data: '2026-12-01' }, { id: 'dezembro', desc: 'Salário', data: '2026-12-30' }), 'dezembro');
+  assert.equal(feito('2026-12', { id: 'outroValor', desc: 'Salário', valor: 3100, data: '2026-12-01' }), 'outroValor');
+});
+test('a parcela do cartão aprende uma categoria só, e o débito de uma dívida já registrada vira suspeito no mês todo', () => {
+  assert.equal(c.chaveRegra('Loja Xyz - Parcela 3/10'), 'loja xyz'); assert.equal(c.chaveRegra('Loja Xyz (4/10)'), 'loja xyz'); assert.equal(c.chaveRegra('Parcela: Carro'), 'parcela carro');
+  const novo = [{ id: 'imp_x', tipo: 'Despesa', valor: 1200, data: '2026-11-05' }];
+  const manual = x => [{ id: 'm', desc: 'Parcela: Carro', tipo: 'Despesa', valor: 1200, data: '2026-11-10', ...x }];
+  assert.deepEqual([{}, { debtId: 'd1' }, { recorrente: 'r1@2026-11' }, { debtId: 'd1', data: '2026-12-10' }].map(x => c.marcarDuplicados(novo, manual(x))[0].estado), ['novo', 'suspeito', 'suspeito', 'novo']);
+});
+test('difMapa diz só o que mudou e o que saiu', () => {
+  assert.deepEqual(c.difMapa({ a: 1, b: 2, c: 3 }, { a: 1, b: 5, d: 4 }), { mudou: { b: 5, d: 4 }, saiu: ['c'] });
+  assert.deepEqual(c.difMapa(undefined, { a: 1 }), { mudou: { a: 1 }, saiu: [] });
+});
+test('mudouFora percebe a troca feita por fora mesmo com um lançamento daqui por cima', () => {
+  const carga = [{ id: 'a', _ts: 1 }, { id: 'x', _ts: 2 }, { id: 'antigo' }], z = { id: 'z', _ts: 4 }; // marco 2: a criação mais nova da última carga
+  const banco = l => ({ total: l.length, novos: l.filter(t => t._ts > 2).length, soma: l.filter(t => t._ts > 2).reduce((a, t) => a + t._ts, 0) });
+  assert.equal(c.mudouFora([...carga, z], 2, banco([...carga, z])), false, 'só o que foi lançado aqui');
+  assert.equal(c.mudouFora([...carga, z], 2, banco([carga[0], { id: 'y', _ts: 3 }, carga[2], z])), true, 'o robô apagou o x e lançou o y; o z daqui é mais novo que os dois');
+  assert.equal(c.mudouFora([...carga, z], 2, banco([...carga, { id: 'y', _ts: 5 }])), true, 'outro aparelho trocou o z pelo y: mesma quantidade, outra soma');
+  assert.equal(c.mudouFora(carga, 2, banco(carga.slice(1))), true, 'um a menos');
+});
+test('categoria do banco com nome herdado de objeto cai em Outros', () => {
+  for (const catBanco of ['constructor', 'toString', '__proto__']) assert.equal(c.classificar({ desc: 'Loja Qualquer', valor: -10, conta: 'Nubank', data: '2026-12-01', catBanco }).cat, 'Outros', catBanco);
+});
